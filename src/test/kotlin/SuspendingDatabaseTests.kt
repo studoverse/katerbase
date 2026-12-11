@@ -854,8 +854,31 @@ class SuspendingDatabaseTests {
       assertThrows<IllegalStateException> {
         find(EnumMongoPayload::nullableString notEqual "a", EnumMongoPayload::nullableString equal "a")
       }
+      assertThrows<IllegalStateException> {
+        find(EnumMongoPayload::nullableString equal null, EnumMongoPayload::nullableString notEqual "a")
+      }
+      assertThrows<IllegalStateException> {
+        find(EnumMongoPayload::nullableString notEqual "a", EnumMongoPayload::nullableString notEqual "b")
+      }
+      assertThrows<IllegalStateException> {
+        find(EnumMongoPayload::map equal mapOf("key" to "a"), EnumMongoPayload::map equal mapOf("key" to "b"))
+      }
     }
   }
+  @Test
+  fun updateSetToTwiceKeepsLastValue() = runBlocking<Unit> {
+    with(testDb.getSuspendingCollection<EnumMongoPayload>()) {
+      insertOne(EnumMongoPayload().apply { _id = "updateSetToTwice" }, upsert = true)
+
+      updateOne(EnumMongoPayload::_id equal "updateSetToTwice") {
+        EnumMongoPayload::long setTo 1L
+        EnumMongoPayload::long setTo 2L
+      }
+
+      assertEquals(2L, findOne(EnumMongoPayload::_id equal "updateSetToTwice")!!.long)
+    }
+  }
+
 
   @Test
   fun equalWithOperatorMapIsMatchedLiterally() = runBlocking<Unit> {

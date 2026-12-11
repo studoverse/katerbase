@@ -69,27 +69,33 @@ private fun Any?.toBSONDocument(): Any? = when (this) {
   else -> throw IllegalArgumentException("${this.javaClass.simpleName} is not BSON compatible, if you want to put this class in Mongo it should be a MongoEntry!")
 }
 
-fun Array<out MongoPair>.toFilterDocument(): Document {
+// Update mutators reuse this, and there a repeated key keeps last-value-wins
+fun Array<out MongoPair>.toFilterDocument(rejectDuplicateKeys: Boolean = true): Document {
   val bson = Document()
   // Iterate through every MongoPair and add their values
   this.forEach { (key, value) ->
     when (value) {
       is Document -> {
+        if (rejectDuplicateKeys) check(key.name !in bson || bson[key.name] is Document) { equalWithOperatorsError(key.name) }
         // If value is a Document, merge it's keys and values with another Document from the same key to support multiple operators
-        val innerBson = bson.getOrPut(key.name) { Document() } as? Document
-          ?: throw IllegalStateException("${key.name} can't have 'equal' or 'has' operators if it has multiple operators")
-        value.forEach { innerKey, innerValue -> innerBson[innerKey] = innerValue }
+        val innerBson = bson.getOrPut(key.name) { Document() } as? Document ?: throw IllegalStateException(equalWithOperatorsError(key.name))
+        value.forEach { innerKey, innerValue ->
+          if (rejectDuplicateKeys) check(innerKey !in innerBson) { "${key.name} can't use $innerKey twice in one filter, combine the conditions with and(...)" }
+          innerBson[innerKey] = innerValue
+        }
         bson[key.name] = innerBson // Add merged Document to outer Document
       }
 
       else -> {
-        check(key.name !in bson) { "${key.name} can't be used twice in one filter, combine the conditions with and(...)" }
+        if (rejectDuplicateKeys) check(key.name !in bson) { "${key.name} can't be used twice in one filter, combine the conditions with and(...)" }
         bson[key.name] = value
       }
     }
   }
   return bson
 }
+
+private fun equalWithOperatorsError(keyName: String) = "$keyName can't have 'equal' or 'has' operators if it has multiple operators"
 
 fun BsonDocument.toParameterizedJson(): String = toParameterizedBson(this, topLevel = true).toJson()
 
