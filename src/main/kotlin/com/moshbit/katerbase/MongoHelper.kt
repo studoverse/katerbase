@@ -82,7 +82,10 @@ fun Array<out MongoPair>.toFilterDocument(): Document {
         bson[key.name] = innerBson // Add merged Document to outer Document
       }
 
-      else -> bson[key.name] = value
+      else -> {
+        check(key.name !in bson) { "${key.name} can't be used twice in one filter, combine the conditions with and(...)" }
+        bson[key.name] = value
+      }
     }
   }
   return bson
@@ -253,7 +256,8 @@ class UnsetPair(key: MongoField) : MongoPair(key, value = "") {
 
 // FilterPair
 
-infix fun <Value> MongoEntryField<Value>.equal(value: Value?) = FilterPair(this, value)
+// wrap a map in $eq so that keys starting with $ are compared literally instead of being run as query operators
+infix fun <Value> MongoEntryField<Value>.equal(value: Value?) = FilterPair(this, if (value is Map<*, *>) Document("\$eq", value) else value)
 infix fun <Value> MongoEntryField<Value>.notEqual(value: Value?) = FilterPair(this, Document("\$ne", value))
 
 // THIS CALL CAN NOT BE INDEXED!!!
@@ -291,7 +295,8 @@ fun MongoEntryField<String>.endsWith(value: String, caseSensitive: Boolean = tru
   if (!caseSensitive) append("\$options", "i") // Case-insensitive
 })
 
-infix fun <Value> MongoEntryField<out Collection<Value>>.has(value: Value) = FilterPair(this, value)
+// wrap a map in $eq so that keys starting with $ are compared literally instead of being run as query operators
+infix fun <Value> MongoEntryField<out Collection<Value>>.has(value: Value) = FilterPair(this, if (value is Map<*, *>) Document("\$eq", value) else value)
 
 infix fun <Value> MongoEntryField<Value>.inArray(array: Collection<Value>): FilterPair {
   return FilterPair(this, Document("\$in", array))

@@ -8,10 +8,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import com.mongodb.MongoQueryException
 import org.bson.Document
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import util.addYears
 import util.forEachAsyncCoroutine
 import java.util.*
@@ -833,6 +835,68 @@ class SuspendingDatabaseTests {
       assertEquals(null, findOne(EnumMongoPayload::_id equal 123))
     }
   }
+
+  @Test
+  fun multipleOrAndFiltersAreRejected() = runBlocking<Unit> {
+    with(testDb.getSuspendingCollection<EnumMongoPayload>()) {
+      assertThrows<IllegalStateException> {
+        find(testDb.or(EnumMongoPayload::long equal 1L, EnumMongoPayload::long equal 2L), testDb.or(EnumMongoPayload::double equal 1.0))
+      }
+      assertThrows<IllegalStateException> {
+        find(testDb.and(EnumMongoPayload::long equal 1L), testDb.and(EnumMongoPayload::double equal 1.0))
+      }
+    }
+  }
+
+  @Test
+  fun equalAfterOperatorOnSameFieldIsRejected() = runBlocking<Unit> {
+    with(testDb.getSuspendingCollection<EnumMongoPayload>()) {
+      assertThrows<IllegalStateException> {
+        find(EnumMongoPayload::nullableString notEqual "a", EnumMongoPayload::nullableString equal "a")
+      }
+    }
+  }
+
+  @Test
+  fun equalWithOperatorMapIsMatchedLiterally() = runBlocking<Unit> {
+    with(testDb.getSuspendingCollection<EnumMongoPayload>()) {
+      val payload = EnumMongoPayload().apply { _id = "operatorMap"; nullableString = "a"; map = mapOf("key" to "value") }
+      insertOne(payload, upsert = true)
+
+      assertEquals(null, findOne(EnumMongoPayload::_id equal "operatorMap", EnumMongoPayload::nullableString equal mapOf("\$ne" to "b")))
+      assertEquals(payload, findOne(EnumMongoPayload::_id equal "operatorMap", EnumMongoPayload::map equal mapOf("key" to "value")))
+    }
+  }
+  @Test
+  fun combinedOrFiltersViaAnd() = runBlocking<Unit> {
+    with(testDb.getSuspendingCollection<EnumMongoPayload>()) {
+      insertOne(EnumMongoPayload().apply { _id = "combinedOr-match"; long = 1; double = 1.0 }, upsert = true)
+      insertOne(EnumMongoPayload().apply { _id = "combinedOr-noMatch"; long = 1; double = 2.0 }, upsert = true)
+
+      val ids = find(
+        EnumMongoPayload::_id startsWith "combinedOr-",
+        testDb.and(
+          testDb.or(EnumMongoPayload::long equal 1L, EnumMongoPayload::long equal 2L),
+          testDb.or(EnumMongoPayload::double equal 1.0, EnumMongoPayload::double equal 3.0),
+        )
+      ).toList().map { it._id }
+
+      assertEquals(listOf("combinedOr-match"), ids)
+    }
+  }
+
+  @Test
+  fun otherFiltersWithOperatorMapAreMatchedLiterally() = runBlocking<Unit> {
+    with(testDb.getSuspendingCollection<EnumMongoPayload>()) {
+      insertOne(EnumMongoPayload().apply { _id = "operatorMapOthers"; nullableString = "a"; stringList = listOf("a") }, upsert = true)
+      val id = EnumMongoPayload::_id equal "operatorMapOthers"
+
+      assertEquals(null, findOne(id, EnumMongoPayload::stringList has mapOf("\$ne" to "b")))
+      assertThrows<MongoQueryException> { findOne(id, EnumMongoPayload::nullableString inArray listOf(mapOf("\$ne" to "b"))) }
+      assertNotEquals(null, findOne(id, EnumMongoPayload::nullableString notEqual mapOf("\$ne" to "a")))
+    }
+  }
+
 
   @Test
   fun sentryTracing() = runBlocking {
