@@ -811,7 +811,7 @@ open class MongoDatabase(
       private val mutatorPairs: MutableMap<String, MutableList<MongoPair>> = LinkedHashMap()
 
       val mutator: Document
-        get() = mutatorPairs.map { (op, values) -> "$$op" to values.toTypedArray().toFilterDocument() }.toMap(Document())
+        get() = mutatorPairs.map { (op, values) -> "$$op" to values.toTypedArray().toFilterDocument(rejectDuplicateKeys = false) }.toMap(Document())
 
       internal fun updateMutator(operator: String, mutator: MongoPair) {
         mutatorPairs.getOrPut(operator) { mutableListOf() }.add(mutator)
